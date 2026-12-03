@@ -1,4 +1,5 @@
-# Visionary: LTX-2.3 LoRA Fine-Tuning on 16 GB Apple Silicon
+# Visionary  
+#### LTX-2.3 LoRA Fine-Tuning on 16 GB Apple Silicon (MLX).
 
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-M1%20Pro%2016%20GB-black?logo=apple)](https://support.apple.com/en-us/111902)
 [![Framework](https://img.shields.io/badge/Framework-MLX-blue)](https://github.com/ml-explore/mlx)
