@@ -1,12 +1,15 @@
 # LTX-2.3 Comic Illustration Fine-tuning
 
-Fine-tune `dgrauet/ltx-2.3-mlx-q4` on the `itslenoid/comic-illustration-dataset` (86 comic illustrations) using LoRA on Apple Silicon (M1 Pro, 16 GB RAM).
+Fine-tune `dgrauet/ltx-2.3-mlx-q4` on the `itslenoid/comic-illustration-dataset` (86 comic illustrations) using LoRA on Apple Silicon (M1 Pro, 16 GB RAM). Produces fused model weights at strengths 1.0×, 1.5×, and 2.0×.
 
 ## Prerequisites
 
 - macOS with Apple Silicon (M-series)
-- 16 GB RAM, 30 GB+ free disk space
+- 16 GB RAM (training), 32 GB+ recommended (fusion)
+- 80 GB+ free disk space
 - [`uv`](https://docs.astral.sh/uv/) for Python management
+- `ffmpeg` for video conversion
+- [`script`](https://ss64.com/osx/script.html) (macOS built-in) for session logging
 
 ## Setup
 
@@ -16,8 +19,9 @@ git clone https://github.com/dgrauet/ltx-2-mlx.git
 cd ltx-2-mlx
 uv sync --all-extras
 
-# Create project directory
-cd /Users/leonid/src/visionary
+# Clone the project repo (where data, configs, scripts live)
+git clone https://github.com/itslenoid/ltx-comic-fine-tuning.git ~/src/visionary
+cd ~/src/visionary
 mkdir -p data/videos data/captions data/preprocessed/.precomputed/conditions data/preprocessed/.precomputed/latents
 ```
 
@@ -26,12 +30,12 @@ mkdir -p data/videos data/captions data/preprocessed/.precomputed/conditions dat
 ### Download dataset images & metadata
 
 ```bash
-uv run python -c "
+uv run python3 -c "
 from huggingface_hub import snapshot_download
 snapshot_download(
     'itslenoid/comic-illustration-dataset',
     repo_type='dataset',
-    local_dir='/Users/leonid/src/visionary/data',
+    local_dir='data',
 )
 "
 ```
@@ -39,17 +43,17 @@ snapshot_download(
 ### Convert images to video clips (25 frames each, silent stills)
 
 ```bash
-for f in /Users/leonid/src/visionary/data/*.png; do
+for f in data/*.png; do
     ffmpeg -y -loop 1 -i "$f" -c:v libx264 -t 1 -framerate 24 \
         -pix_fmt yuv420p \
-        /Users/leonid/src/visionary/data/videos/$(basename "$f" .png).mp4
+        "data/videos/$(basename "$f" .png).mp4"
 done
 ```
 
 ### Replace `[TRIGGER]` with `COMICS` in all captions
 
 ```bash
-for f in /Users/leonid/src/visionary/data/captions/*.txt; do
+for f in data/captions/*.txt; do
     sed -i '' 's/\[TRIGGER\]/COMICS/g' "$f"
 done
 ```
@@ -61,24 +65,24 @@ done
 macOS kills long-running Metal workloads after ~10-15 minutes via GPU watchdog. **Always run with `caffeinate -i`**:
 
 ```bash
-cd /Users/leonid/src/visionary/ltx-2-mlx
+cd ltx-2-mlx
 
 # Run with caffeinate to prevent watchdog kills
 caffeinate -i uv run ltx-2-mlx preprocess \
-    --videos /Users/leonid/src/visionary/data/videos \
-    --captions /Users/leonid/src/visionary/data/captions \
+    --videos ~/src/visionary/data/videos \
+    --captions ~/src/visionary/data/captions \
     --model ~/.cache/huggingface/hub/models--dgrauet--ltx-2.3-mlx-q4/snapshots/latest \
     --gemma mlx-community/gemma-3-4b-it-4bit \
     --height 480 --width 704 \
     --max-frames 25 \
-    -o /Users/leonid/src/visionary/data/preprocessed 2>&1 | tee /tmp/preprocess.log
+    -o ~/src/visionary/data/preprocessed 2>&1 | tee /tmp/preprocess.log
 ```
 
 **If killed by GPU watchdog** (process exits silently): just re-run. It resumes from where it left off. Repeat until all 86 conditions are written:
 
 ```bash
 # Check progress
-ls /Users/leonid/src/visionary/data/preprocessed/.precomputed/conditions/ | wc -l
+ls ~/src/visionary/data/preprocessed/.precomputed/conditions/ | wc -l
 # Should be 86 before proceeding
 ```
 
@@ -141,7 +145,7 @@ optimization:
   enable_gradient_checkpointing: true
 
 data:
-  preprocessed_data_root: /Users/leonid/src/visionary/data/preprocessed
+  preprocessed_data_root: ~/src/visionary/data/preprocessed
 
 training_strategy:
   name: text_to_video
@@ -162,7 +166,7 @@ hub:
   push_to_hub: false
 
 seed: 42
-output_dir: /Users/leonid/src/visionary/outputs/comic_lora
+output_dir: ~/src/visionary/outputs/comic_lora
 ```
 
 ### Key config decisions
@@ -179,7 +183,7 @@ output_dir: /Users/leonid/src/visionary/outputs/comic_lora
 ### Run training — exact command that worked
 
 ```bash
-cd /Users/leonid/src/visionary/ltx-2-mlx && LTX2_DIT_EVAL_EVERY=16 caffeinate -i script -q /tmp/train.log uv run ltx-2-mlx train --config /Users/leonid/src/visionary/configs/comic_lora.yaml
+cd ltx-2-mlx && LTX2_DIT_EVAL_EVERY=16 caffeinate -i script -q /tmp/train.log uv run ltx-2-mlx train --config ~/src/visionary/configs/comic_lora.yaml
 ```
 
 Notes on each part:
@@ -192,6 +196,16 @@ Notes on each part:
 | `uv run ltx-2-mlx train` | Runs from the repo root so package imports resolve |
 
 **Runtime**: ~174 seconds/step on M1 Pro (16 GB) with `LTX2_DIT_EVAL_EVERY=16`. 50 steps ≈ 2.4 hours total. Training completed successfully with initial loss ~0.50 and checkpoints in `outputs/comic_lora/`.
+
+### Output structure
+
+```
+outputs/comic_lora/
+├── checkpoints/
+│   └── lora_weights_step_00050.safetensors   # Trained LoRA (321 MB)
+├── lora.safetensors                          # Convenience symlink/alias
+└── training_config.yaml                      # Training config copy
+```
 
 ### Troubleshooting
 
@@ -215,17 +229,128 @@ ps aux | grep "ltx.*train" | grep -v grep
 ## 4. Generation (with trained LoRA)
 
 ```bash
-cd /Users/leonid/src/visionary/ltx-2-mlx
+cd ltx-2-mlx
 
 # Generate video from trained LoRA
-# Replace with actual LoRA path from outputs/comic_lora/
 caffeinate -i LTX2_COMPUTE_DTYPE=float16 uv run ltx-2-mlx generate \
     --prompt "COMICS, comic illustration, monochrome ink style" \
-    --lora /Users/leonid/src/visionary/outputs/comic_lora/lora.safetensors \
+    --lora ~/src/visionary/outputs/comic_lora/lora.safetensors \
     --model ~/.cache/huggingface/hub/models--dgrauet--ltx-2.3-mlx-q4/snapshots/latest \
     --distilled \
     -H 480 -W 704 -f 25 --frame-rate 25 \
-    -o /Users/leonid/src/visionary/output/generated.mp4
+    -o ~/src/visionary/output/generated.mp4
+```
+
+## 5. LoRA Fusion (Fused Model Weights)
+
+LoRA fusion bakes the trained LoRA weights directly into the base model. The output `transformer.safetensors` can be used at inference time without loading the LoRA separately — this is faster and simpler to share.
+
+### How it works
+
+The base model (int4 quantized) is dequantized, the scaled LoRA delta is added to every matching weight, then the result is re-quantized:
+
+```
+δW = strength × (B @ A)
+W_fused = W_base + δW
+```
+
+### Options & strengths
+
+| Strength | Effect |
+|----------|--------|
+| 1.0 | One-to-one LoRA blend with base model (recommended starting point) |
+| 1.5 | 50% stronger comic style influence |
+| 2.0 | 2× LoRA influence, strongest comic style |
+
+Higher strengths increase the comic effect but may reduce fidelity to the prompt. Try multiple strengths and pick what works for your use case.
+
+### Run fusion
+
+```bash
+cd ltx-2-mlx
+
+# Local fusion (default strengths 1.0, 1.5, 2.0)
+caffeinate -i uv run python3 ~/src/visionary/scripts/fuse_lora_fused.py
+
+# Fusion with upload to HuggingFace
+caffeinate -i uv run python3 ~/src/visionary/scripts/fuse_lora_fused.py \
+    --upload-repo itslenoid/ltx-2.3-mlx-q4-comic-lora-fused
+
+# Select specific strengths
+caffeinate -i uv run python3 ~/src/visionary/scripts/fuse_lora_fused.py \
+    --strengths 1.0 2.0
+
+# Skip already-fused strengths (incremental)
+caffeinate -i uv run python3 ~/src/visionary/scripts/fuse_lora_fused.py \
+    --skip-existing
+```
+
+### Output structure
+
+```
+outputs/comic_lora/fused/
+├── strength_1.0/
+│   └── transformer.safetensors   # ~29 GB
+├── strength_1.5/
+│   └── transformer.safetensors   # ~29 GB
+└── strength_2.0/
+    └── transformer.safetensors   # ~29 GB
+```
+
+### Runtime & resources
+
+| Step | Duration | Notes |
+|------|----------|-------|
+| Load base model | ~2-5 min | 12,750 tensors, ~60 GB on disk |
+| Fusion (dequantize → add → re-quantize) | ~1-2 hours | 30-60 GB of intermidate FP weights in memory |
+| Save output | ~5-10 min | Writes ~29 GB `transformer.safetensors` |
+
+**Total**: ~2-3 hours per strength. Requires ~32 GB+ RAM for comfortable headroom.
+
+### Upload to HuggingFace
+
+The script has built-in upload support via `--upload-repo`. Each strength gets a subdirectory:
+
+```bash
+caffeinate -i uv run python3 ~/src/visionary/scripts/fuse_lora_fused.py \
+    --upload-repo your-username/ltx-2.3-mlx-q4-comic-lora-fused
+```
+
+This creates `strength_1.0/`, `strength_1.5/`, `strength_2.0/` under the repo root, each containing a single `transformer.safetensors`.
+
+> **Note**: For very large files (~29 GB), use `upload_folder` with retries (built into the script). Avoid `upload_file` — it is unreliable for large single-file uploads and can hang.
+
+## 6. Pre-fused Models
+
+Pre-fused model weights are available at HuggingFace:
+
+| Strength | Repo | URL |
+|----------|------|-----|
+| 1.0× | `itslenoid/ltx-2.3-mlx-q4-comic-lora-fused` | https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused |
+| 1.5× | `itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-1.5x` | https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-1.5x |
+| 2.0× | `itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-2x` | https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-2x |
+
+Each repo contains a single file: `transformer.safetensors` (~29 GB).
+
+### Download & use
+
+```bash
+uv run python3 -c "
+from huggingface_hub import snapshot_download
+snapshot_download(
+    'itslenoid/ltx-2.3-mlx-q4-comic-lora-fused',  # or -1.5x / -2x
+    repo_type='model',
+    local_dir='~/src/visionary/fused_model',
+)
+"
+
+# Use without LoRA:
+cd ltx-2-mlx
+caffeinate -i LTX2_COMPUTE_DTYPE=float16 uv run ltx-2-mlx generate \
+    --prompt "COMICS, comic illustration, monochrome ink style" \
+    --model ~/src/visionary/fused_model/transformer.safetensors \
+    -H 480 -W 704 -f 25 --frame-rate 25 \
+    -o output.mp4
 ```
 
 ## Disk Space Summary
@@ -237,15 +362,32 @@ caffeinate -i LTX2_COMPUTE_DTYPE=float16 uv run ltx-2-mlx generate \
 | Dataset (86 images + videos) | ~2 GB |
 | Preprocessed conditions | ~2.2 GB |
 | Preprocessed latents | ~0.8 GB |
-| Training output (checkpoints + LoRA) | ~0.5 GB |
-| **Total needed** | **~25 GB** |
+| Training output (LoRA checkpoint) | ~0.3 GB |
+| Fused models (3 × ~29 GB) | ~87 GB |
+| **Total** | **~108 GB** |
 
-## Next Steps
+## Scripts & Configs
 
-1. ~~Run training (Section 3)~~ — **done**: 50 steps at ~3 min/step ≈ 2.4 hours
-2. Test generation with different prompts (Section 4)
-3. Evaluate output quality and consider:
-   - Increasing training steps (50 → 150-300) if style is underfit
-   - Adjusting learning rate (started at 3.0e-4 with linear decay)
-   - Adding more images to the dataset
-   - Higher resolution training (preprocessed data locked at 704×480)
+| File | Purpose |
+|------|---------|
+| `scripts/fuse_lora_fused.py` | LoRA fusion at multiple strengths with optional HuggingFace upload |
+| `configs/comic_lora.yaml` | Training config (50 steps, rank 16, lr 3e-4) |
+
+## How to Reproduce
+
+1. **Clone repos** → `ltx-2-mlx` (trainer) and `visionary` (this repo, data + configs)
+2. **Prepare dataset** → download comic images, convert to 25-frame clips, set trigger words
+3. **Preprocess** → text encoding (Gemma) + VAE encoding (~1-2 hrs, with watchdog restarts)
+4. **Train** → 50 steps LoRA (~2.4 hrs) → `lora_weights_step_00050.safetensors`
+5. **Fuse** → merge LoRA into base model at desired strength(s) (~2-3 hrs each)
+6. **Upload** → `--upload-repo` flag or `upload_folder` CLI
+
+## Repo Links
+
+- Trainer: https://github.com/dgrauet/ltx-2-mlx
+- Dataset: https://huggingface.co/datasets/itslenoid/comic-illustration-dataset
+- Base model: https://huggingface.co/dgrauet/ltx-2.3-mlx-q4
+- Trained LoRA: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora
+- Fused 1.0×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused
+- Fused 1.5×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-1.5x
+- Fused 2.0×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-2x

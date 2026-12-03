@@ -1,0 +1,51 @@
+model:
+  model_path: ~/.cache/huggingface/hub/models--dgrauet--ltx-2.3-mlx-q4/snapshots/latest
+  text_encoder_path: mlx-community/gemma-3-4b-it-4bit
+  training_mode: lora
+
+lora:
+  rank: 16
+  alpha: 16
+  dropout: 0.0
+  target_modules:
+    - to_k
+    - to_q
+    - to_v
+    - to_out.0
+
+optimization:
+  learning_rate: 3.0e-4
+  steps: 50
+  batch_size: 1
+  gradient_accumulation_steps: 1
+  max_grad_norm: 1.0
+  weight_decay: 0.0
+  scheduler_type: linear
+  scheduler_params:
+    start_factor: 1.0
+    end_factor: 0.1
+  enable_gradient_checkpointing: true
+
+data:
+  preprocessed_data_root: /Users/leonid/src/visionary/data/preprocessed
+
+training_strategy:
+  name: text_to_video
+  generate_audio: false
+
+flow_matching:
+  timestep_sampling_mode: shifted_logit_normal
+
+validation:
+  interval: null
+  skip_initial_validation: true
+
+checkpoints:
+  interval: 50
+  keep_last_n: 3
+
+hub:
+  push_to_hub: false
+
+seed: 42
+output_dir: /Users/leonid/src/visionary/outputs/comic_lora
