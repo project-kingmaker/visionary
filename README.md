@@ -1,11 +1,36 @@
 # LTX-2.3 Comic Illustration Fine-tuning
 
-Fine-tune `dgrauet/ltx-2.3-mlx-q4` on the `itslenoid/comic-illustration-dataset` (86 comic illustrations) using LoRA on Apple Silicon (M1 Pro, 16 GB RAM). Produces fused model weights at strengths 1.0×, 1.5×, and 2.0×.
+[![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-M1%20Pro%2016%20GB-black?logo=apple)](https://support.apple.com/en-us/111902)
+[![Framework](https://img.shields.io/badge/Framework-MLX-blue)](https://github.com/ml-explore/mlx)
+[![Base Model](https://img.shields.io/badge/Base%20Model-LTX--2.3%20q4-orange)](https://huggingface.co/dgrauet/ltx-2.3-mlx-q4)
+[![HuggingFace](https://img.shields.io/badge/HuggingFace-Pre--fused%20Weights-yellow?logo=huggingface)](https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused)
+
+Fine-tuning **LTX-2.3** (`dgrauet/ltx-2.3-mlx-q4`) for comic-style video generation on **16 GB Apple Silicon (M1 Pro)** using LoRA and MLX. This project pairs memory-constrained local training optimizations with ready-to-use **LoRA** and **pre-fused model weights** (`1.0×`, `1.5×`, `2.0×`) on HuggingFace.
+
+## Key Highlights
+
+| Area | Details |
+|------|---------|
+| **Hardware** | Apple Silicon M1 Pro, **16 GB unified memory** (all tuning & fusion done on 16 GB) |
+| **Base & Text Encoder** | `dgrauet/ltx-2.3-mlx-q4` (int4) + `mlx-community/gemma-3-4b-it-4bit` |
+| **Dataset** | `itslenoid/comic-illustration-dataset` (86 comic illustrations → 25-frame clips) |
+| **Memory & Watchdog Tuning** | Gradient checkpointing, `LTX2_DIT_EVAL_EVERY=16`, `caffeinate -i`, 4-bit Gemma |
+| **Training** | 50-step LoRA (rank 16, ~2.4 hrs at ~174s/step) |
+| **Deliverables** | Standalone LoRA (`321 MB`) + pre-fused `transformer.safetensors` at `1.0×`, `1.5×`, `2.0×` |
+
+```mermaid
+flowchart LR
+    A["86 Comic Images"] --> B["25-Frame MP4s + Captions"]
+    B --> C["Preprocess: Gemma 3 4B + VAE"]
+    C --> D["LoRA Training (50 steps, 16 GB)"]
+    D --> E["Weight Fusion (1.0x / 1.5x / 2.0x)"]
+    E --> F["HuggingFace Pre-fused Models"]
+```
 
 ## Prerequisites
 
 - macOS with Apple Silicon (M-series)
-- 16 GB RAM (training), 32 GB+ recommended (fusion)
+- **16 GB RAM** (tuned and verified on M1 Pro 16 GB)
 - 80 GB+ free disk space
 - [`uv`](https://docs.astral.sh/uv/) for Python management
 - `ffmpeg` for video conversion
@@ -302,10 +327,10 @@ outputs/comic_lora/fused/
 | Step | Duration | Notes |
 |------|----------|-------|
 | Load base model | ~2-5 min | 12,750 tensors, ~60 GB on disk |
-| Fusion (dequantize → add → re-quantize) | ~1-2 hours | 30-60 GB of intermidate FP weights in memory |
+| Fusion (dequantize → add → re-quantize) | ~1-2 hours | Intermediate FP weights processed in unified memory |
 | Save output | ~5-10 min | Writes ~29 GB `transformer.safetensors` |
 
-**Total**: ~2-3 hours per strength. Requires ~32 GB+ RAM for comfortable headroom.
+**Total**: ~2-3 hours per strength on 16 GB Apple Silicon.
 
 ### Upload to HuggingFace
 
