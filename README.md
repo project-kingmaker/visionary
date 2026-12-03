@@ -388,6 +388,6 @@ caffeinate -i LTX2_COMPUTE_DTYPE=float16 uv run ltx-2-mlx generate \
 - Dataset: https://huggingface.co/datasets/itslenoid/comic-illustration-dataset
 - Base model: https://huggingface.co/dgrauet/ltx-2.3-mlx-q4
 - Trained LoRA: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora
-- Fused 1.0×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused
+- Fused 1.0×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-1x
 - Fused 1.5×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-1.5x
 - Fused 2.0×: https://huggingface.co/itslenoid/ltx-2.3-mlx-q4-comic-lora-fused-2x
